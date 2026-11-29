@@ -1,0 +1,67 @@
+name: Reusable native build (opt-in)
+on:
+  workflow_call:
+    inputs:
+      expected-sha:
+        type: string
+        required: true
+      label:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      python-version:
+        type: string
+        default: '3.11'
+      upload-artifact:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  authorize-target:
+    runs-on: ubuntu-24.04
+    outputs:
+      runner: ${{ steps.check.outputs.runner }}
+    steps:
+      - id: check
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$TARGET" in
+            macos) echo 'runner=macos-15' >> "$GITHUB_OUTPUT" ;;
+            windows) echo 'runner=windows-2022' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+  native:
+    needs: authorize-target
+    runs-on: ${{ needs.authorize-target.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Build and verify native artifact
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+          LABEL: ${{ inputs.label }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          [[ "$LABEL" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9][0-9]*)?$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          python scripts/ci_native.py --target "$TARGET" --label "$LABEL" --commit "$EXPECTED_SHA" --output-dir dist
+          python scripts/ci_verify_native.py --target "$TARGET" --label "$LABEL" --commit "$EXPECTED_SHA" --directory dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ inputs.upload-artifact }}
+        with:
+          name: native-${{ inputs.target }}-${{ inputs.label }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error

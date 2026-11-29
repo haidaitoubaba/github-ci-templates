@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workflow",
+    "source_of_truth",
+    "cost_policy"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 4
+    },
+    "workflow": {
+      "enum": [
+        "github",
+        "gitlab"
+      ]
+    },
+    "source_of_truth": {
+      "enum": [
+        "github",
+        "gitlab"
+      ]
+    },
+    "authoritative_remote": {
+      "type": "string",
+      "minLength": 1
+    },
+    "template_revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "cost_policy": {
+      "const": "free_only"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "workflow": {
+            "const": "github"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source_of_truth": {
+            "const": "github"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "source_of_truth": {
+            "const": "gitlab"
+          }
+        }
+      }
+    }
+  ]
+}

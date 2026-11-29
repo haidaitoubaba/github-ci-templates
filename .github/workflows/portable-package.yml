@@ -1,0 +1,65 @@
+name: Reusable portable package
+on:
+  workflow_call:
+    inputs:
+      expected-sha:
+        required: true
+        type: string
+      label:
+        required: true
+        type: string
+      python-version:
+        type: string
+        default: '3.11'
+      upload-artifact:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Verify identity and build
+        env:
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+          LABEL: ${{ inputs.label }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$LABEL" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9][0-9]*)?$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          python scripts/ci_package.py --label "$LABEL" --commit "$EXPECTED_SHA" --output-dir dist
+          python scripts/ci_verify.py --label "$LABEL" --commit "$EXPECTED_SHA" --directory dist
+      - name: Generate provenance manifest and checksums
+        env:
+          LABEL: ${{ inputs.label }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path('dist')
+          files = sorted(root.iterdir())
+          assert files and all(p.is_file() and not p.is_symlink() and not p.name.startswith('.') and '\n' not in p.name and p.name not in ('manifest.json','SHA256SUMS.txt') for p in files)
+          entries = [{'name':p.name,'size':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in files]
+          assert all(x['size'] > 0 for x in entries)
+          manifest = {'repository':os.environ['GITHUB_REPOSITORY'],'ref':os.environ['GITHUB_REF'],'sha':os.environ['GITHUB_SHA'],'workflow_ref':os.environ['GITHUB_WORKFLOW_REF'],'workflow_sha':os.environ['GITHUB_WORKFLOW_SHA'],'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':os.environ['GITHUB_RUN_ATTEMPT'],'label':os.environ['LABEL'],'files':entries}
+          (root/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+          (root/'SHA256SUMS.txt').write_text(''.join(f"{x['sha256']}  {x['name']}\n" for x in entries))
+          print(json.dumps(manifest, indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ inputs.upload-artifact }}
+        with:
+          name: package-${{ inputs.label }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: false
